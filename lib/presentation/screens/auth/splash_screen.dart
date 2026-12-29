@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../core/theme/app_theme.dart';
-import '../../../core/constants/app_constants.dart';
 
+import '../../../core/constants/app_constants.dart';
+import '../../../core/providers/preferences_provider.dart';
+import '../../../core/theme/app_theme.dart';
+
+/// Écran de lancement : animation courte (~1,3 s, au lieu de 3,6 s avant),
+/// puis redirection selon la session et l'introduction déjà vue.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
@@ -13,244 +18,222 @@ class SplashScreen extends ConsumerStatefulWidget {
 }
 
 class _SplashScreenState extends ConsumerState<SplashScreen>
-    with TickerProviderStateMixin {
-  late AnimationController _logoController;
-  late AnimationController _progressController;
-  late AnimationController _textController;
+    with SingleTickerProviderStateMixin {
+  static const _total = Duration(milliseconds: 1300);
 
-  late Animation<double> _logoScale;
-  late Animation<double> _logoOpacity;
-  late Animation<double> _textOpacity;
-  late Animation<double> _progressValue;
+  late final AnimationController _controller =
+      AnimationController(vsync: this, duration: _total);
+
+  late final Animation<double> _logoScale = Tween<double>(begin: 0.6, end: 1)
+      .animate(CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0, 0.55, curve: Curves.easeOutBack),
+  ));
+  late final Animation<double> _logoOpacity = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0, 0.35, curve: Curves.easeOut),
+  );
+  late final Animation<double> _textOpacity = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.2, 0.6, curve: Curves.easeOut),
+  );
+  late final Animation<Offset> _textSlide = Tween<Offset>(
+    begin: const Offset(0, 0.25),
+    end: Offset.zero,
+  ).animate(CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.2, 0.6, curve: Curves.easeOutCubic),
+  ));
+  late final Animation<double> _progress = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.25, 1, curve: Curves.easeInOut),
+  );
 
   @override
   void initState() {
     super.initState();
-    _initAnimations();
-    _startSplash();
+    _controller.forward().whenCompleteOrCancel(_navigate);
   }
 
-  void _initAnimations() {
-    // Logo animation
-    _logoController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 800),
-    );
-    _logoScale = Tween<double>(begin: 0.5, end: 1.0).animate(
-      CurvedAnimation(parent: _logoController, curve: Curves.elasticOut),
-    );
-    _logoOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _logoController, curve: Curves.easeIn),
-    );
-
-    // Text animation
-    _textController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    _textOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _textController, curve: Curves.easeIn),
-    );
-
-    // Progress bar animation
-    _progressController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2000),
-    );
-    _progressValue = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _progressController, curve: Curves.easeInOut),
-    );
-  }
-
-  Future<void> _startSplash() async {
-    // Logo apparaît
-    await Future.delayed(const Duration(milliseconds: 300));
-    _logoController.forward();
-
-    // Texte apparaît
-    await Future.delayed(const Duration(milliseconds: 600));
-    _textController.forward();
-
-    // Barre de progression démarre
-    await Future.delayed(const Duration(milliseconds: 200));
-    _progressController.forward();
-
-    // Attendre fin de la progression
-    await Future.delayed(const Duration(milliseconds: 2500));
-
+  void _navigate() {
     if (!mounted) return;
-
-    // Vérifier si l'utilisateur est déjà connecté
     final session = Supabase.instance.client.auth.currentSession;
-    final prefs = await _checkOnboarding();
+    final prefs = ref.read(sharedPreferencesProvider);
 
-    if (!mounted) return;
-
-    if (!prefs) {
-      context.go('/onboarding');
-    } else if (session != null) {
+    if (session != null) {
       context.go('/home');
+    } else if (!onboardingSeen(prefs)) {
+      context.go('/onboarding');
     } else {
       context.go('/login');
     }
   }
 
-  // Vérifier si l'onboarding a déjà été vu
-  Future<bool> _checkOnboarding() async {
-    // Pour simplifier, on retourne true si l'user a déjà un compte
-    // En production, utiliser shared_preferences
-    return Supabase.instance.client.auth.currentUser != null;
-  }
-
   @override
   void dispose() {
-    _logoController.dispose();
-    _progressController.dispose();
-    _textController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color(0xFF1D9E75),
-              Color(0xFF0F6E56),
-            ],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.overlayOnPrimary,
+      child: Scaffold(
+        body: Container(
+          width: double.infinity,
+          height: double.infinity,
+          decoration: BoxDecoration(gradient: AppGradients.primary),
+          child: Stack(
             children: [
-              // Contenu central
-              Expanded(
+              // Halos décoratifs
+              const Positioned(
+                top: -80,
+                right: -60,
+                child: _Halo(size: 240, opacity: 0.08),
+              ),
+              const Positioned(
+                bottom: 120,
+                left: -90,
+                child: _Halo(size: 200, opacity: 0.06),
+              ),
+              SafeArea(
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    // Logo animé
-                    AnimatedBuilder(
-                      animation: _logoController,
-                      builder: (context, child) {
-                        return Transform.scale(
-                          scale: _logoScale.value,
-                          child: Opacity(
-                            opacity: _logoOpacity.value,
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: Container(
-                        width: 100,
-                        height: 100,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.15),
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Icon(
-                          Icons.domain_rounded,
-                          size: 56,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    // Nom et slogan animés
-                    FadeTransition(
-                      opacity: _textOpacity,
+                    Expanded(
                       child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(
-                            AppConstants.appName,
-                            style: const TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: 42,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: -0.5,
+                          FadeTransition(
+                            opacity: _logoOpacity,
+                            child: ScaleTransition(
+                              scale: _logoScale,
+                              child: Container(
+                                width: 104,
+                                height: 104,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(28),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.25),
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.domain_rounded,
+                                  size: 56,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppConstants.appSlogan,
-                            style: TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: 16,
-                              fontWeight: FontWeight.w400,
-                              color: Colors.white.withOpacity(0.85),
-                              letterSpacing: 0.3,
+                          const SizedBox(height: 28),
+                          FadeTransition(
+                            opacity: _textOpacity,
+                            child: SlideTransition(
+                              position: _textSlide,
+                              child: Column(
+                                children: [
+                                  const Text(
+                                    AppConstants.appName,
+                                    style: TextStyle(
+                                      fontFamily: AppText.font,
+                                      fontSize: 42,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    AppConstants.appSlogan,
+                                    style: TextStyle(
+                                      fontFamily: AppText.font,
+                                      fontSize: 16,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.88),
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    FadeTransition(
+                      opacity: _textOpacity,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(48, 0, 48, 40),
+                        child: Column(
+                          children: [
+                            AnimatedBuilder(
+                              animation: _progress,
+                              builder: (context, _) => ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: _progress.value,
+                                  minHeight: 3,
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.2),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    Colors.white.withValues(alpha: 0.9),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.location_on_rounded,
+                                  size: 13,
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'DOUALA  •  YAOUNDÉ  •  KRIBI',
+                                  style: TextStyle(
+                                    fontFamily: AppText.font,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                    letterSpacing: 1.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-
-              // Bas de l'écran — barre de progression + villes
-              FadeTransition(
-                opacity: _textOpacity,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 0, 32, 40),
-                  child: Column(
-                    children: [
-                      // Barre de progression animée
-                      AnimatedBuilder(
-                        animation: _progressController,
-                        builder: (context, _) {
-                          return ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                              value: _progressValue.value,
-                              backgroundColor: Colors.white.withOpacity(0.2),
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Colors.white.withOpacity(0.9),
-                              ),
-                              minHeight: 3,
-                            ),
-                          );
-                        },
-                      ),
-
-                      const SizedBox(height: 24),
-
-                      // Villes du Cameroun
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.location_on,
-                            size: 12,
-                            color: Colors.white.withOpacity(0.6),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'DOUALA  •  YAOUNDÉ  •  KRIBI',
-                            style: TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white.withOpacity(0.6),
-                              letterSpacing: 1.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Halo extends StatelessWidget {
+  const _Halo({required this.size, required this.opacity});
+
+  final double size;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white.withValues(alpha: opacity),
         ),
       ),
     );

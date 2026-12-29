@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 
 // ─── Provider contexte actif ──────────────────────────────────────────────────
 
@@ -43,32 +47,23 @@ class ActiveContextNotifier extends StateNotifier<String> {
           metaRole != null &&
           validRoles.contains(metaRole) &&
           dbRole != metaRole) {
+        final ctx =
+            metaContext ?? (metaRole == 'bailleur' ? 'landlord' : 'tenant');
         try {
-          await Supabase.instance.client.from('profiles').update({
-            'role': metaRole,
-            'active_context': metaContext ??
-                (metaRole == 'bailleur' ? 'landlord' : 'tenant'),
-          }).eq('id', user.id);
-          profile = {
-            'role': metaRole,
-            'active_context': metaContext ??
-                (metaRole == 'bailleur' ? 'landlord' : 'tenant'),
-          };
+          await Supabase.instance.client
+              .from('profiles')
+              .update({'role': metaRole, 'active_context': ctx})
+              .eq('id', user.id);
+          profile = {'role': metaRole, 'active_context': ctx};
         } catch (e) {
           debugPrint('Sync role error: $e');
         }
       }
 
       if (profile != null && mounted) {
-        final activeCtx =
-            profile['active_context'] as String? ?? 'tenant';
+        final activeCtx = profile['active_context'] as String? ?? 'tenant';
         final role = profile['role'] as String? ?? 'locataire';
-
-        if (role == 'bailleur') {
-          state = 'landlord';
-        } else {
-          state = activeCtx;
-        }
+        state = role == 'bailleur' ? 'landlord' : activeCtx;
       }
     } catch (e) {
       debugPrint('Load context error: $e');
@@ -91,32 +86,31 @@ class ActiveContextNotifier extends StateNotifier<String> {
 
 // ─── Provider index bottom nav ────────────────────────────────────────────────
 
-final bottomNavIndexProvider =
-    StateProvider<int>((ref) => 0);
+final bottomNavIndexProvider = StateProvider<int>((ref) => 0);
 
 // ─── Provider messages non lus ────────────────────────────────────────────────
 
-final unreadMessagesProvider =
-    FutureProvider<int>((ref) async {
+/// Nombre total de messages non lus. Rafraîchi à chaque changement d'onglet
+/// et toutes les 60 secondes tant que l'application est ouverte (avant, il
+/// n'était calculé qu'une fois par session et le badge restait figé).
+final unreadMessagesProvider = FutureProvider<int>((ref) async {
   ref.watch(authUserIdProvider);
-  final userId =
-      Supabase.instance.client.auth.currentUser?.id;
+  final userId = Supabase.instance.client.auth.currentUser?.id;
   if (userId == null) return 0;
+
+  final timer = Timer(const Duration(seconds: 60), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
 
   try {
     final response = await Supabase.instance.client
         .from('conversations')
-        .select('tenant_id, landlord_id, tenant_unread, landlord_unread')
+        .select('tenant_id, tenant_unread, landlord_unread')
         .or('tenant_id.eq.$userId,landlord_id.eq.$userId');
 
-    int total = 0;
-    for (final conv in response as List) {
-      final convMap =
-          Map<String, dynamic>.from(conv as Map);
-      final isTenant = convMap['tenant_id'] == userId;
-      total += isTenant
-          ? (convMap['tenant_unread'] as int? ?? 0)
-          : (convMap['landlord_unread'] as int? ?? 0);
+    var total = 0;
+    for (final conv in asMapList(response)) {
+      final isTenant = conv['tenant_id'] == userId;
+      total += asInt(isTenant ? conv['tenant_unread'] : conv['landlord_unread']);
     }
     return total;
   } catch (e) {
@@ -148,31 +142,23 @@ class MainShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final location =
-        GoRouterState.of(context).matchedLocation;
+    final location = GoRouterState.of(context).matchedLocation;
     final currentIndex = _locationToIndex(location);
-    final unreadAsync = ref.watch(unreadMessagesProvider);
-    final unreadCount = unreadAsync.value ?? 0;
+    final unreadCount = ref.watch(unreadMessagesProvider).value ?? 0;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        systemNavigationBarColor: Colors.white,
-        systemNavigationBarIconBrightness: Brightness.dark,
-      ),
+      value: AppTheme.overlayStyle,
       child: Scaffold(
         body: child,
         bottomNavigationBar: _CamerImmoBottomNav(
           currentIndex: currentIndex,
           unreadCount: unreadCount,
           onTap: (index) {
-            if (index != currentIndex) {
-              ref
-                  .read(bottomNavIndexProvider.notifier)
-                  .state = index;
-              context.go(_routes[index]);
-            }
+            if (index == currentIndex) return;
+            HapticFeedback.selectionClick();
+            ref.read(bottomNavIndexProvider.notifier).state = index;
+            ref.invalidate(unreadMessagesProvider);
+            context.go(_routes[index]);
           },
         ),
       ),
@@ -193,65 +179,49 @@ class _CamerImmoBottomNav extends StatelessWidget {
     required this.onTap,
   });
 
+  static const _items = [
+    (Icons.home_outlined, Icons.home_rounded, 'Accueil'),
+    (Icons.search_rounded, Icons.manage_search_rounded, 'Recherche'),
+    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Messages'),
+    (Icons.insights_outlined, Icons.insights_rounded, 'Analyses'),
+    (Icons.person_outline_rounded, Icons.person_rounded, 'Profil'),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 20,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        border: AppColors.isDark
+            ? Border(top: BorderSide(color: AppColors.borderLight))
+            : null,
+        boxShadow: AppColors.isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x14101828),
+                  blurRadius: 20,
+                  offset: Offset(0, -4),
+                ),
+              ],
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-              horizontal: 8, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
           child: Row(
-            mainAxisAlignment:
-                MainAxisAlignment.spaceAround,
             children: [
-              _NavItem(
-                icon: Icons.home_outlined,
-                activeIcon: Icons.home_rounded,
-                label: 'Accueil',
-                isActive: currentIndex == 0,
-                onTap: () => onTap(0),
-              ),
-              _NavItem(
-                icon: Icons.search_outlined,
-                activeIcon: Icons.search_rounded,
-                label: 'Recherche',
-                isActive: currentIndex == 1,
-                onTap: () => onTap(1),
-              ),
-              _NavItem(
-                icon: Icons.chat_bubble_outline_rounded,
-                activeIcon: Icons.chat_bubble_rounded,
-                label: 'Messages',
-                isActive: currentIndex == 2,
-                badge:
-                    unreadCount > 0 ? unreadCount : null,
-                onTap: () => onTap(2),
-              ),
-              _NavItem(
-                icon: Icons.bar_chart_outlined,
-                activeIcon: Icons.bar_chart_rounded,
-                label: 'Analyses',
-                isActive: currentIndex == 3,
-                onTap: () => onTap(3),
-              ),
-              _NavItem(
-                icon: Icons.person_outline_rounded,
-                activeIcon: Icons.person_rounded,
-                label: 'Profil',
-                isActive: currentIndex == 4,
-                onTap: () => onTap(4),
-              ),
+              for (var i = 0; i < _items.length; i++)
+                Expanded(
+                  child: _NavItem(
+                    icon: _items[i].$1,
+                    activeIcon: _items[i].$2,
+                    label: _items[i].$3,
+                    isActive: currentIndex == i,
+                    badge: i == 2 && unreadCount > 0 ? unreadCount : null,
+                    onTap: () => onTap(i),
+                  ),
+                ),
             ],
           ),
         ),
@@ -279,72 +249,95 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(
-            horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive
-              ? AppColors.primary.withOpacity(0.1)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  isActive ? activeIcon : icon,
+    final color = isActive ? AppColors.primary : AppColors.textTertiary;
+    final semanticLabel =
+        badge != null ? '$label, $badge message${badge! > 1 ? 's' : ''} non lu${badge! > 1 ? 's' : ''}' : label;
+
+    return Semantics(
+      selected: isActive,
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: AppDurations.normal,
+                curve: Curves.easeOutCubic,
+                width: isActive ? 60 : 44,
+                height: 32,
+                decoration: BoxDecoration(
                   color: isActive
-                      ? AppColors.primary
-                      : AppColors.textTertiary,
-                  size: 24,
+                      ? AppColors.tint(AppColors.primary, 0.12)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
-                if (badge != null && badge! > 0)
-                  Positioned(
-                    top: -4,
-                    right: -6,
-                    child: Container(
-                      width: 16,
-                      height: 16,
-                      decoration: const BoxDecoration(
-                        color: AppColors.error,
-                        shape: BoxShape.circle,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: AppDurations.fast,
+                      child: Icon(
+                        isActive ? activeIcon : icon,
+                        key: ValueKey(isActive),
+                        color: color,
+                        size: 24,
                       ),
-                      child: Center(
-                        child: Text(
-                          badge! > 9 ? '9+' : '$badge',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
+                    ),
+                    if (badge != null)
+                      Positioned(
+                        top: -2,
+                        right: isActive ? 10 : 2,
+                        child: Container(
+                          constraints:
+                              const BoxConstraints(minWidth: 18, minHeight: 18),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.error,
+                            borderRadius:
+                                BorderRadius.circular(AppRadius.pill),
+                            border: Border.all(
+                              color: AppColors.surface,
+                              width: 2,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            badge! > 9 ? '9+' : '$badge',
+                            style: const TextStyle(
+                              fontFamily: AppText.font,
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              height: 1.1,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Poppins',
-                fontSize: 10,
-                fontWeight: isActive
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-                color: isActive
-                    ? AppColors.primary
-                    : AppColors.textTertiary,
+                  ],
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: TextStyle(
+                  fontFamily: AppText.font,
+                  fontSize: 11,
+                  fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

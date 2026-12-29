@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../core/providers/preferences_provider.dart';
 import '../../../core/theme/app_theme.dart';
 
 // ─── Providers ────────────────────────────────────────────────────────────────
 
-final darkModeProvider = StateProvider<bool>((ref) => false);
 final notifPushProvider = StateProvider<bool>((ref) => true);
 final notifEmailProvider = StateProvider<bool>((ref) => false);
 final selectedLangProvider =
@@ -134,37 +133,10 @@ class SettingsScreen extends ConsumerWidget {
                     icon: Icons.dark_mode_outlined,
                     label: 'Mode sombre',
                     value: isDarkMode,
-                    onChanged: (v) {
-                      ref
-                          .read(darkModeProvider.notifier)
-                          .state = v;
-                      SharedPreferences.getInstance()
-                          .then((p) => p.setBool('dark_mode', v));
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            v
-                                ? 'Mode sombre activé'
-                                : 'Mode clair activé',
-                            style: const TextStyle(
-                                fontFamily: 'Poppins'),
-                          ),
-                          backgroundColor:
-                              AppColors.primary,
-                          behavior:
-                              SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(12),
-                          ),
-                          margin:
-                              const EdgeInsets.all(16),
-                          duration:
-                              const Duration(seconds: 2),
-                        ),
-                      );
-                    },
+                    // Enregistré et appliqué immédiatement à toute
+                    // l'application (voir DarkModeNotifier).
+                    onChanged: (v) =>
+                        ref.read(darkModeProvider.notifier).set(v),
                   ),
                 ],
               ),

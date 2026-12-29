@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -61,7 +60,8 @@ GoRouter appRouter(AppRouterRef ref) {
 
   return GoRouter(
     initialLocation: AppRoutes.splash,
-    debugLogDiagnostics: true,
+    // Journal de navigation uniquement en développement.
+    debugLogDiagnostics: kDebugMode,
     refreshListenable: authRefresh,
     redirect: (context, state) {
       final isLoggedIn = supabase.auth.currentUser != null;

@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
+import '../../../core/providers/preferences_provider.dart';
 import '../../../core/theme/app_theme.dart';
 
-class OnboardingScreen extends StatefulWidget {
+class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
 
   @override
-  State<OnboardingScreen> createState() => _OnboardingScreenState();
+  ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
-class _OnboardingScreenState extends State<OnboardingScreen> {
+class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _currentPage = 0;
 
@@ -44,8 +46,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         curve: Curves.easeInOut,
       );
     } else {
-      context.go('/login');
+      // « Commencer » : un nouvel utilisateur crée son compte.
+      _finish('/register');
     }
+  }
+
+  /// Mémorise que l'introduction a été vue (elle ne sera plus réaffichée
+  /// à chaque lancement) puis quitte l'écran.
+  void _finish(String route) {
+    markOnboardingSeen(ref.read(sharedPreferencesProvider));
+    context.go(route);
   }
 
   @override
@@ -69,7 +79,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 alignment: Alignment.centerRight,
                 child: _currentPage < _pages.length - 1
                     ? TextButton(
-                        onPressed: () => context.go('/login'),
+                        onPressed: () => _finish('/login'),
                         child: Text(
                           'Passer',
                           style: TextStyle(
@@ -149,7 +159,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   if (_currentPage == _pages.length - 1) ...[
                     const SizedBox(height: 16),
                     TextButton(
-                      onPressed: () => context.go('/login'),
+                      onPressed: () => _finish('/login'),
                       child: Text(
                         "J'ai déjà un compte",
                         style: TextStyle(
@@ -163,7 +173,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   if (_currentPage == 1) ...[
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () => context.go('/login'),
+                      onPressed: () => _finish('/login'),
                       child: Text(
                         "Passer l'introduction",
                         style: TextStyle(

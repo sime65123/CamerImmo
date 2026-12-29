@@ -1,49 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'core/constants/app_constants.dart';
+import 'core/providers/preferences_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/router/app_router.dart';
-import 'presentation/screens/profile/settings_screen.dart' show darkModeProvider;
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Orientation portrait uniquement
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
+  // Initialisations indépendantes lancées en parallèle pour raccourcir le
+  // démarrage.
+  final results = await Future.wait<Object?>([
+    SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]),
+    SharedPreferences.getInstance(),
+    Supabase.initialize(
+      url: AppConstants.supabaseUrl,
+      anonKey: AppConstants.supabaseAnonKey,
+    ),
   ]);
+  final prefs = results[1] as SharedPreferences;
 
-  // Style barre de statut
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.dark,
-    ),
-  );
-
-  // Initialiser Supabase
-  await Supabase.initialize(
-    url: AppConstants.supabaseUrl,
-    anonKey: AppConstants.supabaseAnonKey,
-    realtimeClientOptions: const RealtimeClientOptions(
-      logLevel: RealtimeLogLevel.info,
-    ),
-  );
-
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    AppColors.isDark = prefs.getBool('dark_mode') ?? false;
-  } catch (_) {}
+  AppColors.isDark = prefs.getBool(PrefKeys.darkMode) ?? false;
+  SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
 
   runApp(
     ProviderScope(
-      overrides: [
-        darkModeProvider.overrideWith((ref) => AppColors.isDark),
-      ],
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
       child: const CamerImmoApp(),
     ),
   );
@@ -56,6 +46,8 @@ class CamerImmoApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     final isDark = ref.watch(darkModeProvider);
+    // Les couleurs AppColors.* lisent ce drapeau : on le met à jour avant
+    // de reconstruire toute l'application (clé ci-dessous).
     AppColors.isDark = isDark;
 
     return MaterialApp.router(
@@ -65,13 +57,21 @@ class CamerImmoApp extends ConsumerWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+      // Application en français : calendriers, boutons système, menus
+      // copier/coller…
+      locale: const Locale('fr', 'FR'),
+      supportedLocales: const [Locale('fr', 'FR'), Locale('en', 'US')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: router,
       builder: (context, child) {
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.noScaling,
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.overlayStyle,
+          child: MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.noScaling,
+            ),
+            child: child!,
           ),
-          child: child!,
         );
       },
     );
